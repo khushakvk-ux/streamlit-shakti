@@ -69,6 +69,7 @@ ANTHROPIC_API_KEY_INLINE = ""
 
 # ------------- Persistent key storage -------------
 KEYS_FILE = Path(".shakti_keys.json")
+PROMPTS_FILE = Path("prompts.json")
 
 
 def load_saved_keys():
@@ -98,6 +99,17 @@ def save_keys(openai_key: str, gemini_key: str, anthropic_key: str):
         return True, ""
     except Exception as e:
         return False, str(e)
+
+
+def load_category_prompts():
+    """Load category-specific L1 prompts from JSON file."""
+    if not PROMPTS_FILE.exists():
+        return {}
+    try:
+        data = json.loads(PROMPTS_FILE.read_text(encoding="utf-8"))
+        return data
+    except Exception:
+        return {}
 
 
 # ----------------------- Helper Functions -----------------------
@@ -369,26 +381,52 @@ Format:
 Return ONLY the final JSON. No explanations.
 """.strip()
 
-# ----- Prompt Library -----
-PROMPT_LIBRARY = [
-    {
-        "id": "pw_elite_01",
-        "label": "PW Amazon SEO – Elite Edition (Books + EdTech)",
-        "use_case": "Physics Wallah books, exam-prep, academic stationery, and related education products.",
-        "level1": f"{SHAKTI_KB}\n\n{L1_PW_ELITE}",
-        "level2": f"{SHAKTI_KB}\n\n{L2_PW_ENRICH}",
-    },
-    # Add more presets here later if needed.
-]
+# ----- Build Prompt Library from Category Prompts -----
+def build_prompt_library():
+    """Build prompt library from category-specific L1 prompts and common L2."""
+    category_prompts = load_category_prompts()
 
-DEFAULT_PRESET_ID = PROMPT_LIBRARY[0]["id"]
+    library = [
+        {
+            "id": "pw_elite_01",
+            "label": "PW Amazon SEO – Elite Edition (Books + EdTech)",
+            "category": "Books & Office Supplies",
+            "use_case": "Physics Wallah books, exam-prep, academic stationery, and related education products.",
+            "level1": f"{SHAKTI_KB}\n\n{L1_PW_ELITE}",
+            "level2": f"{SHAKTI_KB}\n\n{L2_PW_ENRICH}",
+        }
+    ]
+
+    # Add category-specific prompts
+    for category, l1_prompt in category_prompts.items():
+        library.append({
+            "id": category.lower().replace(" ", "_").replace("&", "and"),
+            "label": f"{category} SEO Optimization",
+            "category": category,
+            "use_case": f"E-commerce SEO optimization for {category} products.",
+            "level1": f"{SHAKTI_KB}\n\n{l1_prompt}",
+            "level2": f"{SHAKTI_KB}\n\n{L2_PW_ENRICH}",
+        })
+
+    return library
 
 
 def get_preset_by_label(label: str):
-    for p in PROMPT_LIBRARY:
+    """Get preset by label from prompt library."""
+    prompt_library = build_prompt_library()
+    for p in prompt_library:
         if p["label"] == label:
             return p
-    return PROMPT_LIBRARY[0]
+    return prompt_library[0]
+
+
+def get_preset_by_category(category: str):
+    """Get preset by category name from prompt library."""
+    prompt_library = build_prompt_library()
+    for p in prompt_library:
+        if p.get("category") == category:
+            return p
+    return prompt_library[0]
 
 
 # ----------------------- L1+L2 Runner -----------------------
@@ -687,16 +725,26 @@ def main():
         )
 
         st.markdown("---")
-        st.subheader("Prompt Preset (L1 + L2)")
+        st.subheader("Product Category & Prompt Selection")
 
-        preset_labels = [p["label"] for p in PROMPT_LIBRARY]
-        default_idx = 0
-        selected_label = st.selectbox(
-            "Select prompt preset", options=preset_labels, index=default_idx
+        # Load available categories
+        category_prompts = load_category_prompts()
+        categories = ["Books & Office Supplies (PW Elite)"] + sorted(list(category_prompts.keys()))
+
+        selected_category = st.selectbox(
+            "Select Product Category",
+            options=categories,
+            index=0,
+            help="Choose the category that best matches your product type"
         )
-        preset = get_preset_by_label(selected_label)
 
-        st.caption(preset["use_case"])
+        # Get preset based on category
+        if selected_category == "Books & Office Supplies (PW Elite)":
+            preset = get_preset_by_label("PW Amazon SEO – Elite Edition (Books + EdTech)")
+        else:
+            preset = get_preset_by_category(selected_category)
+
+        st.caption(f"📦 {preset['use_case']}")
 
         with st.expander("Preview L1 prompt (read-only)", expanded=False):
             st.write(preset["level1"])
@@ -984,12 +1032,23 @@ def main():
         )
 
         batch_file = st.file_uploader("Upload CSV", type=["csv"])
-        batch_preset_label = st.selectbox(
-            "Prompt preset for batch",
-            [p["label"] for p in PROMPT_LIBRARY],
+
+        # Category selector for batch
+        category_prompts_batch = load_category_prompts()
+        categories_batch = ["Books & Office Supplies (PW Elite)"] + sorted(list(category_prompts_batch.keys()))
+
+        batch_selected_category = st.selectbox(
+            "Select Product Category for Batch",
+            options=categories_batch,
             index=0,
+            help="Choose the category that best matches your products"
         )
-        batch_preset = get_preset_by_label(batch_preset_label)
+
+        # Get preset based on category
+        if batch_selected_category == "Books & Office Supplies (PW Elite)":
+            batch_preset = get_preset_by_label("PW Amazon SEO – Elite Edition (Books + EdTech)")
+        else:
+            batch_preset = get_preset_by_category(batch_selected_category)
 
         use_custom_batch_prompts = st.checkbox(
             "Override this preset with custom L1/L2 prompts for batch (advanced)",
